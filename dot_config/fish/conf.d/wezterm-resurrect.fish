@@ -89,3 +89,23 @@ if status is-interactive; and set -q WEZTERM_PANE
         end
     end
 end
+
+# A pane that was logged into another host when it was captured comes back as
+# a plain local shell, since a restore never restarts a running program. Put
+# the ssh command that was running on the first prompt line, without running
+# it. The value is only ever set by the wezterm-side capture and is validated
+# to plain arguments again here.
+if status is-interactive; and set -q WEZTERM_PANE
+    if set -q WEZTERM_RESURRECT_SSH_CMD
+        if string match -qr '^ssh( [A-Za-z0-9@._:/=,+%-]+)+$' -- $WEZTERM_RESURRECT_SSH_CMD
+            set -g __wezterm_resurrect_ssh_cmd $WEZTERM_RESURRECT_SSH_CMD
+        end
+        set -e WEZTERM_RESURRECT_SSH_CMD
+    end
+
+    function __wezterm_resurrect_offer_ssh --on-event fish_prompt --description 'Offer the ssh command a restored pane was running'
+        set -q __wezterm_resurrect_ssh_cmd; or return
+        commandline -r $__wezterm_resurrect_ssh_cmd
+        set -e __wezterm_resurrect_ssh_cmd
+    end
+end

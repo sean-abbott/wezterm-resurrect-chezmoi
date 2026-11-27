@@ -139,6 +139,29 @@ set, otherwise `pane:get_title()`. Anything that can emit
 pane (the fish function above does) controls what a restored pane
 comes back with.
 
+## Offering the ssh command a pane was running
+
+A restore never restarts a running program, so a pane that was logged into
+another host comes back as a plain local shell. At capture, if the pane's
+foreground process is `ssh`, its command line is saved. At restore, the shell
+gets it as `WEZTERM_RESURRECT_SSH_CMD`, and `conf.d/wezterm-resurrect.fish`
+puts it on the first prompt line without running it. Only commands whose
+arguments are plain characters (letters, digits and `@ . _ : / = , + % -`) are
+saved; anything with spaces, quotes or shell syntax in an argument is skipped.
+The value is checked against the same pattern again in the shell. It is set
+only by the capture, not by a user var, so output from a program in the pane
+cannot supply one. Panes inside zellij are not covered, since the foreground
+process there is zellij.
+
+## Setting the tab title from inside a pane
+
+Emitting `OSC 1337 ; SetUserVar=WEZTERM_TAB_TITLE=<base64 title>` sets the
+pane's tab's explicit title; an empty value clears it. This works from a shell
+reached over ssh, which cannot run `wezterm cli` against the local mux. An
+explicit tab title is not replaced by title sequences from the shell, and the
+library saves and restores it with the tab. Control characters are stripped
+and the title is capped at 200 characters.
+
 ## Extra values for integrations
 
 Any user var whose name starts with `WEZTERM_RESURRECT_X_` is carried through

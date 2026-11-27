@@ -27,10 +27,43 @@ local TITLE_USER_VAR = "WEZTERM_RESURRECT_TITLE"
 -- are stripped and the length capped; consumers must still validate the value.
 local EXTRA_VAR_PREFIX = "WEZTERM_RESURRECT_X_"
 local EXTRA_VAR_MAX_LEN = 512
+-- A program in the pane, including a shell reached over ssh, sets the tab's
+-- explicit title by emitting this user var (base64 value, empty clears it).
+-- An explicit tab title is not replaced by title sequences from the shell.
+local TAB_TITLE_USER_VAR = "WEZTERM_TAB_TITLE"
+local TAB_TITLE_MAX_LEN = 200
+-- The foreground ssh command of a pane is captured so the restored shell can
+-- offer it. Only arguments made of plain characters are kept, so the saved
+-- line can be typed at either fish or bash prompts without any quoting. The
+-- variable has no WEZTERM_RESURRECT_X_ prefix, so a program in the pane
+-- cannot set it by emitting a user var.
+local SSH_CMD_VAR = "WEZTERM_RESURRECT_SSH_CMD"
+local SSH_ARG_PATTERN = "^[%w@%._:/=,+%%-]+$"
 -- One-line text shown in a restored pane in place of the library's generic
 -- "a full-screen program was running here" message, for panes that were in
 -- alt-screen mode (the library saves no scrollback for those).
 local NOTICE_VAR = EXTRA_VAR_PREFIX .. "NOTICE"
+
+-- A spawn with no explicit args runs the default shell, and wezterm ignores
+-- set_environment_variables on that path, so restored panes would never get
+-- their history id, title or extra vars. Spawning the login shell by name
+-- keeps the variables; `-l` gives the same login shell the default spawn does.
+local login_shell_args
+local function default_login_shell_args()
+	if login_shell_args then
+		return login_shell_args
+	end
+	local shell
+	local ok, success, stdout = pcall(wezterm.run_child_process, { "sh", "-c", 'getent passwd "$(id -u)" | cut -d: -f7' })
+	if ok and success and stdout then
+		shell = stdout:gsub("%s+$", "")
+	end
+	if not shell or shell == "" then
+		shell = os.getenv("SHELL") or "/bin/sh"
+	end
+	login_shell_args = { shell, "-l" }
+	return login_shell_args
+end
 
 local function is_local_dir(path)
 	local f = path and io.open(path .. "/.", "r")
@@ -39,6 +72,31 @@ local function is_local_dir(path)
 		return true
 	end
 	return false
+end
+
+local function foreground_ssh_command(pane)
+	local ok, info = pcall(function()
+		return pane:get_foreground_process_info()
+	end)
+	if not ok or type(info) ~= "table" or type(info.argv) ~= "table" then
+		return nil
+	end
+	local exe = info.argv[1]
+	if type(exe) ~= "string" or exe:match("([^/]+)$") ~= "ssh" then
+		return nil
+	end
+	local parts = { "ssh" }
+	for i = 2, #info.argv do
+		local arg = info.argv[i]
+		if type(arg) ~= "string" or not arg:match(SSH_ARG_PATTERN) then
+			return nil
+		end
+		parts[#parts + 1] = arg
+	end
+	if #parts < 2 then
+		return nil
+	end
+	return table.concat(parts, " ")
 end
 
 -- Carries each pane's isolated-history id (stamped by
@@ -63,6 +121,7 @@ local function on_pane_capture(pane, leaf)
 	if title and title ~= "" then
 		leaf.saved_title = title
 	end
+	leaf.saved_ssh = foreground_ssh_command(pane)
 	for name, value in pairs(user_vars or {}) do
 		if name:sub(1, #EXTRA_VAR_PREFIX) == EXTRA_VAR_PREFIX and type(value) == "string" then
 			local clean = (value:gsub("%c", "")):sub(1, EXTRA_VAR_MAX_LEN)
@@ -93,9 +152,16 @@ local function spawn_pane(leaf, opts)
 		cmd.set_environment_variables = cmd.set_environment_variables or {}
 		cmd.set_environment_variables[TITLE_USER_VAR] = leaf.saved_title
 	end
+	if type(leaf.saved_ssh) == "string" and leaf.saved_ssh ~= "" then
+		cmd.set_environment_variables = cmd.set_environment_variables or {}
+		cmd.set_environment_variables[SSH_CMD_VAR] = leaf.saved_ssh
+	end
 	for name, value in pairs(leaf.saved_extra or {}) do
 		cmd.set_environment_variables = cmd.set_environment_variables or {}
 		cmd.set_environment_variables[name] = value
+	end
+	if cmd.set_environment_variables and not cmd.args and not cmd.domain then
+		cmd.args = { table.unpack(default_login_shell_args()) }
 	end
 	if leaf.saved_cwd and is_local_dir(leaf.saved_cwd) then
 		cmd.cwd = leaf.saved_cwd
@@ -154,9 +220,14 @@ return function(config)
 	-- conf.d/wezterm-resurrect.fish emits this user var on every `cd`, for
 	-- finer-grained saves than the periodic timer alone. Harmless if that
 	-- hook isn't installed, or you're not on fish -- this just never fires.
-	wezterm.on("user-var-changed", function(_window, _pane, name, _value)
+	wezterm.on("user-var-changed", function(_window, pane, name, value)
 		if name == CWD_SAVE_USER_VAR then
 			checkpoint()
+		elseif name == TAB_TITLE_USER_VAR and type(value) == "string" then
+			local tab = pane:tab()
+			if tab then
+				tab:set_title((value:gsub("%c", "")):sub(1, TAB_TITLE_MAX_LEN))
+			end
 		end
 	end)
 
