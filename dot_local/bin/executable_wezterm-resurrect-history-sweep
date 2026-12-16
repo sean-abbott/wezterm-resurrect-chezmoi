@@ -1,6 +1,8 @@
 #!/bin/sh
-# Merges and cleans up per-pane fish history files whose owning shell is no
-# longer running. Safe to call repeatedly (periodic tick) and right after a
+# Merges and cleans up per-pane fish history files of wezterm panes whose
+# owning shell is no longer running. Panes keyed by another multiplexer (zellij,
+# herdr) are left alone: their ids outlive a reboot and nothing here can tell a
+# closed pane from one about to be restored. Safe to call repeatedly (periodic tick) and right after a
 # reboot (gui-startup) -- the same liveness check (kill -0 on the recorded
 # pid) is correct in both cases: while wezterm is still running it only
 # catches genuinely-dead shells, and right after a reboot every recorded pid
@@ -37,6 +39,11 @@ for lock_file in "$lock_dir"/*.pid; do
 
   case ",$keep," in
     *",${key#wezterm_},"*) continue ;;
+  esac
+
+  case "$key" in
+    wezterm_*) ;;
+    *) continue ;;
   esac
 
   history_file="$fish_data_dir/${key}_history"

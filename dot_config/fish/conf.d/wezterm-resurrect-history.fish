@@ -1,6 +1,8 @@
-# Isolated per-pane fish history, merged back into the main history when the
-# pane closes (and swept up periodically/after a reboot by
-# wezterm-resurrect-history-sweep for panes that didn't exit cleanly).
+# Isolated per-pane fish history. There is deliberately no exit hook: fish runs
+# its exit handlers on SIGHUP/SIGTERM too, so a reboot or window close would
+# merge and delete every pane's history before the restore could reuse it.
+# wezterm-resurrect-history-sweep merges the history of panes that are gone
+# into the main history instead, and never touches panes being restored.
 # Zellij-aware by default: a pane running inside zellij keys off zellij's
 # own per-pane identity ($ZELLIJ_PANE_ID / $ZELLIJ_SESSION_NAME) instead of
 # the wezterm pane, so zellij's internal panes don't all collide onto one
@@ -45,24 +47,5 @@ if status is-interactive
         set -g __wezterm_resurrect_lock_file "$__wezterm_resurrect_lock_dir/$history_key.pid"
         mkdir -p "$__wezterm_resurrect_lock_dir"
         echo $fish_pid > "$__wezterm_resurrect_lock_file"
-
-        function __wezterm_resurrect_history_merge_on_exit --on-event fish_exit --description 'Merge this pane''s isolated history into the main history on close'
-            set -l main_history "$HOME/.local/share/fish/fish_history"
-            set -l my_history "$HOME/.local/share/fish/$fish_history"_history
-            if test -f "$my_history"
-                cat "$my_history" >> "$main_history"
-                rm -f "$my_history"
-            end
-            rm -f "$__wezterm_resurrect_lock_file"
-            # A pane that's deliberately closing has no restore coming for
-            # it specifically, so its saved custom env vars (see
-            # conf.d/wezterm-resurrect.fish) are equally stale -- clean up
-            # alongside history rather than leaking indefinitely. Only
-            # applies to the wezterm branch; zellij panes never get an
-            # env file in the first place.
-            if set -q WEZTERM_RESURRECT_HISTORY_ID
-                rm -f "$HOME/.local/state/wezterm-resurrect/env/$WEZTERM_RESURRECT_HISTORY_ID.env"
-            end
-        end
     end
 end

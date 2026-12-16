@@ -41,20 +41,20 @@ repo's glue code is short enough to read in one sitting — see
 `dot_config/fish/conf.d/wezterm-resurrect-history.fish` gives each pane (or,
 inside zellij, each zellij pane) its own fish history file instead of the
 one shared `fish_history` — so up-arrow recall in one tab isn't polluted by
-what you typed in another. It's folded back into the main history (and
-cleaned up) in two ways:
+what you typed in another. The file lives until the pane is gone for good;
+there is deliberately no exit hook, because fish runs its exit handlers on
+SIGHUP and SIGTERM too, so a reboot or a window close would merge and delete
+every pane's history before a restore could reuse it.
 
-- **On normal tab/pane close**: a `fish_exit` handler merges that pane's
-  history into the main file and deletes the per-pane file. No wezterm
-  involvement needed for this path — it's just fish's own exit hook.
-- **Periodically, and once right after a reboot**: `conf/resurrect.lua`'s
-  existing 120-second tick (and its `gui-startup` handler) fire
-  `dot_local/bin/executable_wezterm-resurrect-history-sweep`, which checks
-  each per-pane history's recorded pid with `kill -0` and merges+deletes any
-  whose owning shell is no longer running. This is what catches panes that
-  died without a clean exit (a crash, a hard reboot) — right after boot,
-  every recorded pid is necessarily from before this boot, so the same
-  liveness check correctly treats all of them as orphaned.
+Closed panes are folded back into the main history by
+`dot_local/bin/executable_wezterm-resurrect-history-sweep`, which
+`conf/resurrect.lua` runs on its 120-second tick and once at `gui-startup`.
+It checks each wezterm pane's recorded pid with `kill -0` and merges and
+deletes the history (and saved env file) of any whose shell is no longer
+running. At `gui-startup` the ids in the snapshot being restored are passed
+as `--keep`, so panes about to come back are skipped even though their shells
+have not started yet. Histories keyed by zellij or another multiplexer are
+never swept.
 
 **Automatically reconnecting a restored pane to its own history** (not just
 isolating it) uses the library's capture/restore extension points directly:
@@ -75,8 +75,8 @@ ever sees "one pane running zellij") don't all collide onto one history
 file. Set `set -g wezterm_resurrect_zellij_aware 0` in your own fish config
 *before* `conf.d` runs to disable this and key purely on the wezterm pane
 even inside zellij. Note this only gives zellij panes correct *isolation*
-and periodic/exit-triggered merging — the "automatically reconnects to the
-same history after a restore" guarantee above is wezterm-specific (via
+— the "automatically reconnects to the same history after a restore"
+guarantee above is wezterm-specific (via
 `on_pane_capture`/`spawn_pane`), since wezterm's capture never sees inside
 zellij at all. Whether a zellij pane reconnects to its exact prior history
 after a zellij-level session restore depends on zellij's own session
@@ -191,8 +191,8 @@ deliberately not named or shaped like a generic dotenv-loader a separate
 fish config might also ship, to avoid two different tools claiming the
 same target path) directly from disk before taking its own baseline, so
 only genuinely new exports made after that count toward the next save.
-Cleaned up the same way as history: on normal pane close (`fish_exit`),
-and by the periodic/post-reboot sweep for panes that didn't exit cleanly.
+Cleaned up with the history: the sweep removes it when it merges a closed
+pane's history.
 
 Verified end to end: captured a custom export in one simulated pane,
 confirmed the written file contained only that var (not `PWD`,
